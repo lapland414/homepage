@@ -506,12 +506,12 @@ input,select,textarea{font-family:inherit}
     <h2>新增書籤</h2>
     <div class="sub">儲存到常用連結</div>
     <div class="field" style="margin-bottom:14px">
-      <label>名稱（可留空，自動取網域）</label>
+      <label>名稱（可留空，自動取網域或檔名）</label>
       <input class="input" id="bmName" placeholder="例如：Notion" autocomplete="off">
     </div>
     <div class="field" style="margin-bottom:18px">
-      <label>網址</label>
-      <input class="input" id="bmUrl" placeholder="https://… 或 notion.so" autocomplete="off">
+      <label>網址或本機檔案路徑</label>
+      <input class="input" id="bmUrl" placeholder="https://… 或 D:\資料夾\檔案.html" autocomplete="off">
     </div>
     <div class="modal-actions">
       <button class="btn ghost" id="bmCancel" type="button">取消</button>
@@ -939,6 +939,18 @@ function refreshUndoBadge(){
 function escapeHtml(s){ return (s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
 function hostOf(u){ try{ return new URL(u).hostname.replace(/^www\./,""); }catch(e){ return ""; } }
 function normUrl(u){ u=(u||"").trim(); if(!u)return""; return /^https?:\/\//i.test(u)?u:"https://"+u; }
+// 本機檔案：把使用者輸入（Windows/POSIX 路徑、file:///）轉成 file URL；不是本機路徑回傳 ""
+function toFileUrl(u){
+  u=(u||"").trim().replace(/^["'“”]+|["'“”]+$/g,"").trim(); if(!u) return "";
+  if(/^file:\/\//i.test(u)) return /[^\x21-\x7e]|%(?![0-9a-f]{2})/i.test(u)?encodeURI(u).replace(/%25([0-9a-f]{2})/gi,"%$1"):u;
+  const enc=p=>p.split("/").map((seg,i)=>(i===0&&/^[A-Za-z]:$/.test(seg))?seg:encodeURIComponent(seg)).join("/");
+  if(/^[A-Za-z]:[\\/]/.test(u)) return "file:///"+enc(u.replace(/\\/g,"/"));
+  if(/^\\\\[^\\]/.test(u)){ const p=u.slice(2).replace(/\\/g,"/"); const i=p.indexOf("/"); return "file://"+(i<0?p:p.slice(0,i)+enc(p.slice(i))); }
+  if(/^\/[^\/]/.test(u)) return "file://"+enc(u);
+  return "";
+}
+function isFileUrl(u){ return /^file:\/\//i.test(u||""); }
+function fileNameOf(u){ try{ const n=decodeURIComponent(u.split(/[?#]/)[0].split("/").filter(Boolean).pop()||""); return n.replace(/\.[^.]+$/,"")||n; }catch(e){ return ""; } }
 // 只放行 http/https 連結，擋掉 javascript: 等惡意協定（RSS 來源不可信）
 function safeUrl(u){ u=(u||"").trim(); return /^https?:\/\//i.test(u)?u:"#"; }
 
@@ -1231,12 +1243,18 @@ function renderLinks(){
   cfg.links.forEach((l,idx)=>{
     const a=document.createElement("a");
     a.className="link-card"; a.href=l.url; a.title=l.url;
+    const local=isFileUrl(l.url);
+    if(local){
+      a.onclick=e=>{ if(e.target.closest(".link-del")) return; e.preventDefault(); openLocalFile(l.url,e.ctrlKey||e.metaKey); };
+      a.onauxclick=e=>{ if(e.button===1){ e.preventDefault(); openLocalFile(l.url,true); } };
+    }
     const ico=document.createElement("div"); ico.className="link-ico";
-    const cands=iconCandidates(l.url); let ci=0;
+    const cands=local?[]:iconCandidates(l.url); let ci=0;
     const img=new Image();
     const tryNext=()=>{ if(ci<cands.length) img.src=cands[ci++]; else ico.textContent=(l.name||"?").charAt(0).toUpperCase(); };
     img.onerror=tryNext;
-    ico.appendChild(img); tryNext();
+    if(local) ico.innerHTML=`<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>`;
+    else { ico.appendChild(img); tryNext(); }
     const name=document.createElement("div"); name.className="link-name"; name.textContent=l.name;
     const del=document.createElement("span"); del.className="link-del"; del.textContent="×"; del.title="刪除書籤";
     del.onclick=e=>{ e.preventDefault(); e.stopPropagation(); deleteLink(idx); };
@@ -1246,6 +1264,12 @@ function renderLinks(){
   add.className="link-card add";
   add.innerHTML=`<div class="link-ico">＋</div><div class="link-name">新增</div>`;
   add.onclick=openBookmarkAdd; box.appendChild(add);
+}
+// 本機檔案書籤：靠擴充功能橋接（https 頁面不能直接開 file://）
+function openLocalFile(url,newTab){
+  if(document.documentElement.dataset.fileBridge==="1"){ window.postMessage({type:"homepage-open-file",url,newTab:!!newTab},"*"); return; }
+  const done=()=>showSyncNotice({text:"已複製路徑，貼到網址列開啟；安裝/更新『個人首頁新分頁』擴充功能並開啟『允許存取檔案網址』即可直接點開"});
+  (navigator.clipboard?navigator.clipboard.writeText(url):Promise.reject()).then(done,()=>{ prompt("複製此路徑，貼到網址列開啟：",url); done(); });
 }
 function deleteLink(idx){ cfg.links.splice(idx,1); save(); renderLinks(); }
 
@@ -1260,9 +1284,10 @@ function openBookmarkAdd(){
 function closeBookmarkAdd(){ bmOverlay.classList.remove("open"); }
 document.getElementById("bmForm").addEventListener("submit",e=>{
   e.preventDefault();
-  const url=normUrl(document.getElementById("bmUrl").value);
+  const raw=document.getElementById("bmUrl").value;
+  const url=toFileUrl(raw)||normUrl(raw);
   if(!url){ document.getElementById("bmUrl").focus(); return; }
-  const name=document.getElementById("bmName").value.trim()||hostOf(url);
+  const name=document.getElementById("bmName").value.trim()||(isFileUrl(url)?fileNameOf(url):hostOf(url));
   cfg.links.push({name,url}); save(); renderLinks(); closeBookmarkAdd();
 });
 document.getElementById("bmCancel").onclick=closeBookmarkAdd;
@@ -1391,6 +1416,7 @@ function renderLinksSection(el,sec){
   (sec.items||[]).forEach(i=>{
     const a=document.createElement("a");
     a.className="feed-item"; a.href=i.url; a.target="_blank"; a.rel="noopener";
+    if(isFileUrl(i.url)) a.onclick=e=>{ e.preventDefault(); openLocalFile(i.url,true); };
     a.textContent=i.name||i.url;
     el.appendChild(a);
   });
@@ -1890,7 +1916,7 @@ document.getElementById("saveSettings").onclick=async()=>{
     pendingBgFile=null;
   }
 
-  cfg.links=[...document.querySelectorAll("#cfgLinks .row-edit")].map(r=>{const[n,u]=r.querySelectorAll("input");return{name:n.value.trim()||hostOf(u.value),url:u.value.trim()};}).filter(l=>l.url);
+  cfg.links=[...document.querySelectorAll("#cfgLinks .row-edit")].map(r=>{const[n,u]=r.querySelectorAll("input");return{name:n.value.trim()||(toFileUrl(u.value)?fileNameOf(toFileUrl(u.value)):hostOf(u.value)),url:toFileUrl(u.value)||u.value.trim()};}).filter(l=>l.url);
   cfg.sections=[...document.querySelectorAll("#cfgSections > div")].map(w=>w._read?w._read():null).filter(Boolean);
   save();                       // 寫本機 + 自動推送 config.json 到雲端
   refreshSyncBadge();
