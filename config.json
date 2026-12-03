@@ -54,6 +54,10 @@
     {
       "name": "英語課程",
       "url": "https://scedu.classplus.com.tw/orderClass"
+    },
+    {
+      "name": "內容博物館",
+      "url": "content-museum://open"
     }
   ],
   "sections": [
