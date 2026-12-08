@@ -58,6 +58,10 @@
     {
       "name": "內容博物館",
       "url": "content-museum://open"
+    },
+    {
+      "name": "n8n",
+      "url": "https://n8n-local://open"
     }
   ],
   "sections": [
