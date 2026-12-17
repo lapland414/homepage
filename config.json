@@ -62,6 +62,10 @@
     {
       "name": "n8n",
       "url": "n8n-local://open"
+    },
+    {
+      "name": "x",
+      "url": "https://x.com/home"
     }
   ],
   "sections": [
